@@ -1,0 +1,45 @@
+# Intel Arc B580 驱动更新脚本
+
+在零刻 GTi + EX 显卡扩展坞上，Intel 安装器多次在覆盖更新 B580 驱动时导致整机无响应。这个 Windows 脚本从 Intel 官方安装包中解压显示驱动，交给系统自带的 PnPUtil 更新。无需先卸载旧驱动。
+
+## 使用方法
+
+适用于 Windows 11 和单张 Intel Arc B580（PCI 设备 ID 8086:E20B）。需要 Windows PowerShell、默认位置安装的 [Bandizip](https://www.bandisoft.com/bandizip/) 和管理员授权。请先保存工作，预留数 GB 临时空间。更新期间可能短暂黑屏，无法保证所有机器都能避免死机。
+
+1. 下载仓库中的 [Update-B580.cmd](Update-B580.cmd)（在文件页选择 Download raw file）。
+2. 在英特尔驱动程序和支持助理（DSA）中下载 Arc 驱动。下载完毕后，**不要在助理中点击安装**。
+3. 双击脚本。也可以把指定的 Intel 驱动 EXE 拖到脚本上。
+4. 检查窗口显示的包路径和版本。如果系统弹出 UAC，允许 PnPUtil 执行。按窗口提示确认结果，必要时手动重启。
+
+脚本搜索自身目录、Windows 下载文件夹、用户主目录下的 Downloads 和 Intel DSA 下载缓存。自动模式按文件名中的 101.x 版本号选择最高的 gfx_win_*.exe。拖放可绕过文件名筛选。
+
+脚本验证 Intel 安装包签名、驱动目录签名和设备匹配项，从 INF 读取实际版本。相同或更旧时直接跳过。新版执行的命令如下。
+
+~~~powershell
+pnputil.exe /add-driver "<解压目录>\Graphics\iigd_dch_d.inf" /install
+~~~
+
+脚本不执行 Intel 安装器，不自动重启。退出时清理本次解压目录。它没有修改 INF，也没有禁用签名检查。主 INF 仍引用其他 INF，Windows 可能同时安装匹配的音频等关联组件。此方法不保证更新完整的软件套件或固件。
+
+## 为什么采用这个方法
+
+测试机为零刻 GTi（i9-13900HK）搭配 EX 扩展坞、Arc B580 和 Iris Xe 核显。过去覆盖更新会黑屏、整机无响应，需要强制重启。先卸载驱动再装通常能成功。
+
+- 10 月 14 日三次、12 月 18 日一次，Windows 设备安装日志都在更新 B580 上游的 PCI Express Upstream Switch Port（8086:E2FF）时中断。下一段记录直接进入系统启动。
+- 12 月 18 日的 Intel 日志显示，安装器对 memcntrl.inf 使用了 DIIRFLAG_FORCE_INF。当时系统已有的桥接驱动和 9261 包中的文件均为 1.1.1.1，SHA-256 完全一致。
+- 据此怀疑，强制重装相同的 PCIe 桥接驱动触发了卡死。现有证据无法单独归因于显卡、扩展坞、BIOS 或安装器，也不能推断所有 B580 都有相同问题。
+
+手动运行上面的 PnPUtil 命令后，B580 从 32.0.101.9150 升至 32.0.101.9261，设备状态正常，未卸载、未死机。桥接驱动仍为 1.1.1.1，核显仍为 32.0.101.7095。随后将流程封装为脚本，用 9261 和 8531 验证了同版及旧版跳过逻辑。脚本的新版安装分支尚待下一次升级验证。
+
+## 如何确认更新成功
+
+~~~powershell
+Get-CimInstance Win32_VideoController |
+    Select-Object Name, DriverVersion, ConfigManagerErrorCode
+~~~
+
+查看 B580 的版本号和设备状态码（正常为 0）。测试时 Windows 已运行 9261，DSA 仍显示 9150。重新扫描后显示恢复正常。遇到这种情况先核对系统版本，避免重复运行完整安装器。
+
+若解压或校验失败，请检查 Bandizip、官方安装包及其目录结构。若安装失败，请查看 Windows 的 C:\Windows\INF\setupapi.dev.log 和 Intel 的 C:\ProgramData\Intel\GFXInstaller\Installer 日志。对外分享前请去除用户名、设备序列号等信息。
+
+参考 [Microsoft PnPUtil](https://learn.microsoft.com/windows-hardware/drivers/devtest/pnputil-command-syntax) 和 [INF CopyINF](https://learn.microsoft.com/windows-hardware/drivers/install/inf-copyinf-directive)。
