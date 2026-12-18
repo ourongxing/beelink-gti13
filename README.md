@@ -4,7 +4,7 @@
 
 ## 使用方法
 
-适用于 Windows 11 和单张 Intel Arc B580（PCI 设备 ID 8086:E20B）。需要 Windows PowerShell、默认位置安装的 [Bandizip](https://www.bandisoft.com/bandizip/) 和管理员授权。请先保存工作，预留数 GB 临时空间。更新期间可能短暂黑屏，无法保证所有机器都能避免死机。
+适用于 Windows 11 和单张 Intel Arc B580（PCI 设备 ID 8086:E20B）。需要 Windows PowerShell、系统自带的 tar.exe 和 curl.exe，以及管理员授权。无需预装 Bandizip。请先保存工作，预留数 GB 临时空间。更新期间可能短暂黑屏，无法保证所有机器都能避免死机。
 
 1. 下载仓库中的 [Update-B580.cmd](Update-B580.cmd)（在文件页选择 Download raw file）。
 2. 在英特尔驱动程序和支持助理（DSA）中下载 Arc 驱动。下载完毕后，**不要在助理中点击安装**。
@@ -20,6 +20,14 @@ pnputil.exe /add-driver "<解压目录>\Graphics\iigd_dch_d.inf" /install
 ~~~
 
 脚本不执行 Intel 安装器，不自动重启。退出时清理本次解压目录。它没有修改 INF，也没有禁用签名检查。主 INF 仍引用其他 INF，Windows 可能同时安装匹配的音频等关联组件。此方法不保证更新完整的软件套件或固件。
+
+## 解压方式
+
+脚本先尝试 Windows 自带的 tar。若无法解压，再依次查找默认安装目录（%ProgramFiles%）中的 7-Zip、WinRAR（UnRAR.exe）和 Bandizip（bc.exe）。某个工具失败后会换用新的临时目录，避免混用不同工具提取的文件。
+
+如果本机工具都不可用或解压失败，脚本会通过 HTTPS 从 [7-Zip 官方 GitHub 发布页](https://github.com/ip7z/7zip/releases/tag/26.06) 下载 7z2606-x64.exe，核对脚本中固定的 SHA-256，再用系统 tar 提取 7z.exe 和 7z.dll。不会运行下载的安装程序。校验失败时立即停止。临时工具和驱动文件在脚本退出时一并清理。
+
+离线使用时，建议提前将 [7-Zip](https://www.7-zip.org/) 安装到默认目录。如果看到 tar 报错，请等待后续解压结果。
 
 ## 为什么采用这个方法
 

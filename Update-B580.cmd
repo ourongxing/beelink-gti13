@@ -10,6 +10,45 @@ exit /b %rc%
 # PowerShell body
 $ErrorActionPreference='Stop'
 $work=$null
+function Expand-Graphics($archive, $root) {
+    $tar="$env:SystemRoot\System32\tar.exe"
+    $tools=[ordered]@{
+        tar=$tar
+        '7-Zip'="$env:ProgramFiles\7-Zip\7z.exe"
+        WinRAR="$env:ProgramFiles\WinRAR\UnRAR.exe"
+        Bandizip="$env:ProgramFiles\Bandizip\bc.exe"
+        Portable="$root\7z.exe"
+    }
+    foreach ($name in $tools.Keys) {
+        $tool=$tools[$name]
+        if ($name -eq 'Portable') {
+            Write-Host '本地解压失败，正在下载并校验官方 7-Zip 26.06 x64...'
+            $url='https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe'
+            $expected='9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec'
+            $bundle="$root\7zip-package.exe"
+            & "$env:SystemRoot\System32\curl.exe" -fsSL --proto '=https' --max-time 120 --retry 1 -o $bundle $url
+            if ($LASTEXITCODE -ne 0) { throw '下载失败，请安装 7-Zip 后重试。' }
+            if ((Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash -ne $expected) { throw '7-Zip SHA-256 不匹配，已停止。' }
+            # Extract only the CLI and library. Never launch either installer.
+            & $tar -xf $bundle -C $root 7z.exe 7z.dll
+            if ($LASTEXITCODE -ne 0) { throw '无法提取 7-Zip，请手动安装 7-Zip 后重试。' }
+        }
+        if (!(Test-Path -LiteralPath $tool -PathType Leaf)) { continue }
+        Write-Host "正在使用 $name 解压 Graphics..."
+        $dest=(New-Item -ItemType Directory -Path "$root\$name").FullName
+        $options=switch ($name) {
+            tar { '-xf',$archive,'-C',$dest,'Graphics' }
+            WinRAR { 'x','-y','-p-',$archive,'Graphics\*',"$dest\" }
+            Bandizip { 'x',"-o:$dest",$archive,'Graphics\*' }
+            default { 'x','-y','-bso0',"-o$dest",$archive,'Graphics\*' }
+        }
+        & $tool @options | Out-Host
+        $inf="$dest\Graphics\iigd_dch_d.inf"
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $inf -PathType Leaf)) { return $inf }
+        Write-Host "$name 未能提取完整驱动，尝试下一种方式。"
+    }
+    throw '无法解压驱动，请检查驱动包格式和临时磁盘空间。'
+}
 function Read-B580 {
     $gpu=@(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -match '\bB580\b' -and $_.PNPDeviceID -like 'PCI\VEN_8086&DEV_E20B*' })
     if ($gpu.Count -ne 1) { throw '未找到唯一的 Intel Arc B580，已停止。' }
@@ -19,8 +58,6 @@ try {
     $gpu=Read-B580
     $current=[version]$gpu.DriverVersion
     Write-Host "Intel Arc B580    当前驱动 $current"
-    $bc="$env:ProgramFiles\Bandizip\bc.exe"
-    if (!(Test-Path -LiteralPath $bc)) { throw "找不到 Bandizip 命令行工具 $bc" }
     if ($env:B580_FILE) {
         $file=Get-Item -LiteralPath $env:B580_FILE
     } else {
@@ -38,10 +75,7 @@ try {
     if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '^CN=Intel Corporation,') { throw '安装包未通过 Intel 签名验证。' }
     $path=Join-Path ([IO.Path]::GetTempPath()) ('B580-'+[guid]::NewGuid().ToString('N'))
     $work=(New-Item -ItemType Directory -Path $path).FullName
-    Write-Host '正在解压 Graphics，请稍候...'
-    & $bc x "-o:$work" $file.FullName 'Graphics\*'
-    if ($LASTEXITCODE -ne 0) { throw "解压失败，Bandizip 返回 $LASTEXITCODE" }
-    $inf=Join-Path $work 'Graphics\iigd_dch_d.inf'
+    $inf=Expand-Graphics $file.FullName $work
     $data=Get-Content -LiteralPath $inf -Raw
     $subsys=[regex]::Match($gpu.PNPDeviceID,'(?i)SUBSYS_[0-9a-f]{8}').Value
     if ($data -notmatch '(?im)^Class\s*=\s*Display\s*$' -or $data -notmatch "(?im)^[^;\r\n]+,\s*PCI\\VEN_8086&DEV_E20B(?:&$subsys)?\s*$") { throw '显示驱动与本机 B580 不匹配。' }
